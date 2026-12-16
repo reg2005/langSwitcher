@@ -298,8 +298,48 @@ final class TextConverter {
         return ConversionResult(text: result, targetLayoutID: info.targetLayoutID)
     }
     
+    // MARK: - Typed Text Replacement
+
+    /// What to do with the text the user has just typed (the TypingBuffer contents).
+    struct TypedReplacement: Equatable {
+        /// Backspace count and text to insert at the caret.
+        let plan: ReplacementPlan
+        /// The part of the typed text that gets converted (for the log and notification).
+        let input: String
+        /// What it becomes.
+        let output: String
+        let targetLayoutID: String
+    }
+
+    /// Plan the conversion of recently typed text for the given smart mode, without any
+    /// selection: the result is "delete N characters before the caret, insert this".
+    /// Returns nil if nothing in `typed` looks like a wrong layout.
+    func typedTextReplacement(for typed: String, mode: SmartConversionMode) -> TypedReplacement? {
+        switch mode {
+        case .disabled:
+            return nil
+
+        case .lastWord:
+            guard let word = lastWordTail(in: typed),
+                  looksLikeWrongLayout(word),
+                  let info = convertSelectedTextWithInfo(word),
+                  let plan = ReplacementPlan.make(original: word, replacement: info.text) else {
+                return nil
+            }
+            return TypedReplacement(plan: plan, input: word, output: info.text, targetLayoutID: info.targetLayoutID)
+
+        case .greedyLine:
+            guard let boundary = findWrongLayoutBoundary(in: typed),
+                  let info = convertSelectedTextWithInfo(boundary.convert),
+                  let plan = ReplacementPlan.make(original: typed, replacement: boundary.keep + info.text) else {
+                return nil
+            }
+            return TypedReplacement(plan: plan, input: boundary.convert, output: info.text, targetLayoutID: info.targetLayoutID)
+        }
+    }
+
     // MARK: - Tokenization
-    
+
     /// Split text into tokens: words and whitespace/punctuation runs.
     /// Preserves original text exactly (join of tokens == original text).
     private func tokenize(_ text: String) -> [String] {

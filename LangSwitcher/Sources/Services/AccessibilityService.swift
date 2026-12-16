@@ -59,12 +59,23 @@ final class AccessibilityService {
         return true
     }
     
+    /// Outcome of a smart (no selection) conversion that selects text with the keyboard.
+    enum SmartSelectionResult: Equatable {
+        /// Text was replaced.
+        case converted
+        /// Text before the caret was read, but there was nothing to convert.
+        case notConverted
+        /// Nothing could be read before the caret: empty line, or an app where keyboard
+        /// selection does not work (the VS Code integrated terminal).
+        case nothingCopied
+    }
+    
     // MARK: - Smart Selection (Greedy Line)
     
     /// Select from cursor to start of line (⌘⇧←), copy, pass to converter,
     /// paste the result back. The converter is responsible for determining
     /// which portion to convert and returning the full replacement text.
-    func selectLineAndReplace(with converter: (String) -> String?) -> Bool {
+    func selectLineAndReplace(with converter: (String) -> String?) -> SmartSelectionResult {
         let savedContents = savePasteboard()
         
         NSLog("[LangSwitcher] selectLineAndReplace: selecting to line start (⌘⇧←)...")
@@ -78,7 +89,7 @@ final class AccessibilityService {
             NSLog("[LangSwitcher] selectLineAndReplace: no text copied, deselecting")
             simulateRightArrow()
             restorePasteboard(savedContents)
-            return false
+            return .nothingCopied
         }
         
         NSLog("[LangSwitcher] selectLineAndReplace: copied line = '\(selectedText)' (len=\(selectedText.count))")
@@ -87,7 +98,7 @@ final class AccessibilityService {
             NSLog("[LangSwitcher] selectLineAndReplace: converter returned nil, deselecting")
             simulateRightArrow()
             restorePasteboard(savedContents)
-            return false
+            return .notConverted
         }
         
         NSLog("[LangSwitcher] selectLineAndReplace: pasting = '\(convertedText)'")
@@ -95,7 +106,7 @@ final class AccessibilityService {
         // Paste (replaces the entire selection from cursor to line start)
         pasteAndScheduleRestore(convertedText, saved: savedContents)
         
-        return true
+        return .converted
     }
     
     // MARK: - Smart Selection (Last Word)
@@ -116,7 +127,7 @@ final class AccessibilityService {
     func selectAndReplaceLastWord(
         locateWord: (String) -> String?,
         convert: (String) -> String?
-    ) -> Bool {
+    ) -> SmartSelectionResult {
         let savedContents = savePasteboard()
         
         NSLog("[LangSwitcher] selectAndReplaceLastWord: selecting to line start...")
@@ -127,14 +138,14 @@ final class AccessibilityService {
             NSLog("[LangSwitcher] selectAndReplaceLastWord: nothing before the caret, deselecting")
             simulateRightArrow()
             restorePasteboard(savedContents)
-            return false
+            return .nothingCopied
         }
         
         guard let word = locateWord(line), !word.isEmpty, word.count <= maxLastWordLength else {
             NSLog("[LangSwitcher] selectAndReplaceLastWord: no word found in '\(line)', deselecting")
             simulateRightArrow()
             restorePasteboard(savedContents)
-            return false
+            return .notConverted
         }
         
         // Narrow the selection from "whole line" to just the word.
@@ -152,7 +163,7 @@ final class AccessibilityService {
                 NSLog("[LangSwitcher] selectAndReplaceLastWord: selection mismatch, aborting without changes")
                 simulateRightArrow()
                 restorePasteboard(savedContents)
-                return false
+                return .notConverted
             }
         }
         
@@ -162,12 +173,103 @@ final class AccessibilityService {
             NSLog("[LangSwitcher] selectAndReplaceLastWord: converter returned nil, deselecting")
             simulateRightArrow()
             restorePasteboard(savedContents)
-            return false
+            return .notConverted
         }
         
         NSLog("[LangSwitcher] selectAndReplaceLastWord: pasting converted = '\(convertedText)'")
         pasteAndScheduleRestore(convertedText, saved: savedContents)
-        return true
+        return .converted
+    }
+    
+    /// Copy the current selection (⌘C) and put the user's clipboard back. Nil if nothing is selected.
+    func readSelectedText() -> String? {
+        let savedContents = savePasteboard()
+        let text = copySelectionText()
+        restorePasteboard(savedContents)
+        return text
+    }
+    
+    // MARK: - Typed Text Replacement (no selection)
+    
+    /// Replace the end of the text before the caret without selecting anything:
+    /// Backspace × `deleteCount`, then paste `insertText`. This is the only method that
+    /// works in terminals, and the fastest one elsewhere.
+    func replaceBeforeCaret(_ plan: ReplacementPlan) {
+        let savedContents = savePasteboard()
+        NSLog("[LangSwitcher] replaceBeforeCaret: ⌫ × \(plan.deleteCount), insert '\(plan.insertText)'")
+        for _ in 0..<plan.deleteCount {
+            simulateKeystroke(virtualKey: TypingBuffer.backspaceKeyCode)
+            usleep(2_000)
+        }
+        usleep(60_000) // let the app (esp. Electron, terminals) process the deletions first
+        pasteAndScheduleRestore(plan.insertText, saved: savedContents)
+    }
+    
+    /// What the focused text field reports through the Accessibility API.
+    enum FocusedTextState: Equatable {
+        /// The user has selected `length` UTF-16 units of text.
+        case selection(length: Int)
+        /// No selection; up to `maxLookBehind` characters before the caret.
+        case caret(textBefore: String)
+    }
+    
+    /// The UI element with keyboard focus (in Ghostty: the terminal surface of the active split/tab).
+    static func focusedElement() -> AXUIElement? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.1)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focusedRef = focusedRef,
+              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (focusedRef as! AXUIElement)
+    }
+    
+    /// Read the selection or the text just before the caret of the focused element, without
+    /// touching the keyboard or the clipboard. Nil if the app does not expose it (most Electron
+    /// apps, some custom views). Never use this for terminals: Ghostty, for example, reports the
+    /// whole screen as one text area with the caret at position 0.
+    static func focusedTextState(maxLookBehind: Int) -> FocusedTextState? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.25)
+        
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focusedRef = focusedRef,
+              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let focused = focusedRef as! AXUIElement
+        AXUIElementSetMessagingTimeout(focused, 0.25)
+        
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef = rangeRef,
+              CFGetTypeID(rangeRef) == AXValueGetTypeID() else {
+            return nil
+        }
+        var selected = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selected), selected.location >= 0 else {
+            return nil
+        }
+        if selected.length > 0 {
+            return .selection(length: selected.length)
+        }
+        
+        let start = max(0, selected.location - maxLookBehind)
+        var lookBehind = CFRange(location: start, length: selected.location - start)
+        if lookBehind.length == 0 {
+            return .caret(textBefore: "")
+        }
+        guard let rangeValue = AXValueCreate(.cfRange, &lookBehind) else { return nil }
+        var textRef: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+                focused, kAXStringForRangeParameterizedAttribute as CFString, rangeValue, &textRef) == .success,
+              let text = textRef as? String else {
+            return nil
+        }
+        return .caret(textBefore: text)
     }
     
     /// Browsers/Electron may turn spaces into NBSP and CRLF into LF when copying.
@@ -192,9 +294,19 @@ final class AccessibilityService {
         
         // Set flags explicitly — this overrides any current keyboard state
         event.flags = modifiers
+        // Tag the event so the TypingMonitor does not mistake it for the user's typing.
+        event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
         event.post(tap: .cgAnnotatedSessionEventTap)
         
         NSLog("[LangSwitcher] Posted key event: key=0x\(String(virtualKey, radix: 16)), down=\(keyDown), mods=\(modifiers.rawValue)")
+    }
+    
+    /// Value stored in `eventSourceUserData` of every key event LangSwitcher posts ("LSWT").
+    static let syntheticEventMarker: Int64 = 0x4C53_5754
+    
+    /// True for key events posted by LangSwitcher itself.
+    static func isSynthetic(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == syntheticEventMarker
     }
     
     /// Simulate a full keystroke (key down + key up) with modifiers

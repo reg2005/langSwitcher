@@ -130,6 +130,16 @@ Or open `LangSwitcher.xcodeproj` in Xcode and press `⌘R`.
 | **Last Word** | Auto-selects only the last word before the cursor, converts if it looks like wrong layout |
 | **Disabled** | Only works with explicit manual text selection |
 
+### Terminals and the typed-text fast path
+
+Terminals have no keyboard selection, so Smart Conversion cannot select the text before the cursor there. LangSwitcher therefore also remembers the characters you have just typed (in memory only, never stored or sent anywhere) and can fix them by pressing Backspace and inserting the converted text.
+
+- **Terminals** (Ghostty, Terminal, iTerm2, Warp, kitty, Alacritty, WezTerm, Hyper, Tabby): only this method is used. It covers text typed since the last Enter, Tab, arrow key, shortcut or app switch. Mouse clicks and selections do not reset it, because in a terminal they do not move the cursor; clicking into another split or tab does. Text recalled from history (↑) or pasted cannot be converted, and LangSwitcher leaves it unchanged. A piece of the typed text selected with the mouse (drag or double-click) is converted too: LangSwitcher erases the line from the start of the selection to the cursor and types it again with the piece converted. The selected piece must occur in the typed text exactly once.
+  - Exception: at a shell prompt Ghostty can move the cursor with a click (`cursor-click-to-move`, on by default). LangSwitcher cannot see that, so after such a click a conversion may erase the wrong characters. Inside programs such as Claude Code clicks do not move the cursor. Set `cursor-click-to-move = false` in the Ghostty config to rule this out.
+- **VS Code, Cursor, VSCodium, Windsurf**: the editor works as before. In the integrated terminal nothing can be selected before the cursor, and the typed text is used instead.
+- **Other apps**: the typed text is used first when the app confirms, through the Accessibility API, that it matches the text before the cursor. This is faster and does not touch the clipboard. Otherwise LangSwitcher selects the text as before.
+- While secure input is on (password fields, a terminal's *Secure Keyboard Entry*), macOS hides keystrokes from all apps, so the typed text is unavailable.
+
 ### Menu Bar
 
 LangSwitcher lives in your menu bar with a keyboard icon. Click it to:

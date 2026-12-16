@@ -388,4 +388,56 @@ final class TextConverterTests: XCTestCase {
         // A run without any letter ("." here) must not hide the real word before it
         XCTAssertEqual(converter.lastWordTail(in: "ghbdtn)."), "ghbdtn).")
     }
+
+    // MARK: - typedTextReplacement
+
+    func testTypedLastWord_ConvertsOnlyTheLastWord() {
+        let r = converter.typedTextReplacement(for: "Привет ghbdtn", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 6, insertText: "привет"))
+        XCTAssertEqual(r?.input, "ghbdtn")
+        XCTAssertEqual(r?.output, "привет")
+    }
+
+    func testTypedLastWord_LetterKeyPunctuationIsPartOfTheWord() {
+        // "gj,tlf" = "победа": the comma is the "б" key.
+        let r = converter.typedTextReplacement(for: "gj,tlf", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 6, insertText: "победа"))
+    }
+
+    func testTypedLastWord_TrailingSpaceKept() {
+        let r = converter.typedTextReplacement(for: "ghbdtn ", mode: .lastWord)
+        XCTAssertEqual(r?.plan.deleteCount, 7)
+        XCTAssertEqual(r?.plan.insertText, "привет ")
+    }
+
+    func testTypedLastWord_NothingWithoutAWord() {
+        XCTAssertNil(converter.typedTextReplacement(for: "   ", mode: .lastWord))
+        XCTAssertNil(converter.typedTextReplacement(for: "", mode: .lastWord))
+        XCTAssertNil(converter.typedTextReplacement(for: "123 ...", mode: .lastWord))
+    }
+
+    func testTypedLastWord_TogglesLikeTheSelectionMode() {
+        // The hotkey is an explicit request: a correct Cyrillic word is switched too,
+        // exactly as the selection-based last-word mode does.
+        let r = converter.typedTextReplacement(for: "Привет мир", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 3, insertText: "vbh"))
+    }
+
+    func testTypedGreedyLine_SameResultAsSelectionMode() {
+        for line in ["Привет ghbdtn rfr", "hello ghbdtn", "ghbdtn rfr ltkf lheu"] {
+            let expected = converter.convertLineGreedy(line)
+            let r = converter.typedTextReplacement(for: line, mode: .greedyLine)
+            XCTAssertNotNil(r, line)
+            XCTAssertEqual(String(line.dropLast(r?.plan.deleteCount ?? 0)) + (r?.plan.insertText ?? ""), expected, line)
+        }
+    }
+
+    func testTypedGreedyLine_WholeLine() {
+        let r = converter.typedTextReplacement(for: "ghbdtn rfr ltkf", mode: .greedyLine)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 15, insertText: "привет как дела"))
+    }
+
+    func testTypedDisabledMode() {
+        XCTAssertNil(converter.typedTextReplacement(for: "ghbdtn", mode: .disabled))
+    }
 }
