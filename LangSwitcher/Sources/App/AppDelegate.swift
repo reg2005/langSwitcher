@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private let hotkeyManager = HotkeyManager()
     private let accessibilityService = AccessibilityService()
+    private let typingMonitor = TypingMonitor()
     private lazy var textConverter = TextConverter(settingsManager: settingsManager)
     
     private var l10n: LocalizationManager { LocalizationManager.shared }
@@ -27,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         
         // Register hotkey
         registerHotkey()
+        
+        // Remember typed text for selection-free conversion (terminals and fast path)
+        typingMonitor.start()
         
         // Check accessibility permissions and log status
         let trusted = AccessibilityService.hasAccessibilityPermission
@@ -51,6 +55,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Hotkey Registration
     
     func registerHotkey() {
+        if settingsManager.useDoubleShift {
+            typingMonitor.isHotkeyEvent = nil
+        } else {
+            let hotkeyCode = settingsManager.hotkeyKeyCode
+            let hotkeyMods = settingsManager.hotkeyModifierFlags.intersection(.deviceIndependentFlagsMask)
+            typingMonitor.isHotkeyEvent = { keyCode, modifiers in
+                keyCode == hotkeyCode && modifiers == hotkeyMods
+            }
+        }
+        
         if settingsManager.useDoubleShift {
             hotkeyManager.registerDoubleShift { [weak self] in
                 Task { @MainActor in
@@ -78,6 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Track whether we've already shown the permission alert this session
     private var hasShownPermissionAlert = false
     
+    /// Conversion order:
+    /// - terminal: only the typing buffer (keyboard selection does not exist there, and ⌘V of a
+    ///   mouse selection would append text instead of replacing it);
+    /// - other apps: the typing buffer, if the Accessibility API confirms it matches the text
+    ///   before the caret; otherwise the selection-based methods (⌘C, then ⌘⇧←);
+    /// - VS Code family: the selection-based methods; if nothing at all could be selected before
+    ///   the caret (the integrated terminal), the typing buffer.
     func performConversion() {
         let hasPerm = AccessibilityService.hasAccessibilityPermission
         NSLog("[LangSwitcher] performConversion() called, hasAccessibilityPermission=\(hasPerm)")
@@ -88,6 +109,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hasShownPermissionAlert = true
                 NSLog("[LangSwitcher] TIP: If conversion doesn't work, remove the app from Accessibility list in System Settings and re-add it. Also check Input Monitoring.")
             }
+        }
+        
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let kind = TargetApp.kind(bundleID: bundleID)
+        NSLog("[LangSwitcher] performConversion: frontmost=\(bundleID ?? "nil"), kind=\(kind)")
+        
+        if kind == .terminal {
+            if performTerminalSelectionConversion() { return }
+            if !performTypedTextConversion(verifyAgainst: nil) {
+                NSLog("[LangSwitcher] Terminal: nothing to convert in the typed text")
+            }
+            return
+        }
+        
+        if let typed = typingMonitor.trustedText,
+           settingsManager.smartConversionMode != .disabled,
+           case .caret(let textBefore)? = AccessibilityService.focusedTextState(maxLookBehind: typed.utf16.count + 1),
+           performTypedTextConversion(verifyAgainst: textBefore) {
+            return
         }
         
         // Try clipboard-based approach first (works when text is selected)
@@ -109,71 +149,139 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         
         if success {
             NSLog("[LangSwitcher] Direct conversion succeeded")
-            settingsManager.incrementConversionCount()
-            logConversion(input: capturedInput, output: capturedOutput, mode: "direct")
-            switchLayoutIfNeeded(targetLayoutID: capturedTargetLayout, conversionOccurred: true)
-            playFeedback()
-            showConversionNotification(input: capturedInput, output: capturedOutput)
+            typingMonitor.reset()
+            finishConversion(input: capturedInput, output: capturedOutput, targetLayoutID: capturedTargetLayout, mode: "direct")
         } else {
             NSLog("[LangSwitcher] No selected text, trying smart conversion after short delay...")
             usleep(50_000) // 50ms
-            performSmartConversion()
+            performSmartConversion(kind: kind)
         }
     }
     
+    /// Terminal + mouse selection of a piece of the text typed in this line: rewrite the line
+    /// from the start of the selection to the caret. Only when the selected piece occurs in the
+    /// typed text exactly once.
+    private func performTerminalSelectionConversion() -> Bool {
+        guard typingMonitor.mayHaveMouseSelection, let typed = typingMonitor.trustedText else { return false }
+        guard let rawSelection = accessibilityService.readSelectedText() else {
+            NSLog("[LangSwitcher] terminal selection: nothing selected")
+            return false
+        }
+        let selection = rawSelection.trimmingCharacters(in: .newlines)
+        guard let info = textConverter.convertSelectedTextWithInfo(selection) else {
+            NSLog("[LangSwitcher] terminal selection: nothing to convert in '\(selection)'")
+            return false
+        }
+        guard let plan = ReplacementPlan.replacing(selection: selection, with: info.text, in: typed) else {
+            NSLog("[LangSwitcher] terminal selection: '\(selection)' is not found exactly once in the typed text '\(typed)'")
+            return false
+        }
+        NSLog("[LangSwitcher] terminal selection: '\(selection)' → '\(info.text)'")
+        accessibilityService.replaceBeforeCaret(plan)
+        typingMonitor.didReplace(plan)
+        finishConversion(input: selection, output: info.text, targetLayoutID: info.targetLayoutID, mode: "direct")
+        return true
+    }
+    
+    /// Convert what the user has just typed (TypingBuffer) by Backspace × N + paste, without
+    /// selecting anything. `textBeforeCaret` is what the app reports before the caret; when given,
+    /// the buffer must agree with it, otherwise nothing is done. Nil means it cannot be checked
+    /// (terminals, the VS Code integrated terminal). Returns true if text was replaced.
+    @discardableResult
+    private func performTypedTextConversion(verifyAgainst textBeforeCaret: String?) -> Bool {
+        let mode = settingsManager.smartConversionMode
+        guard mode != .disabled else { return false }
+        guard let typed = typingMonitor.trustedText else {
+            NSLog("[LangSwitcher] typed: buffer is empty or cannot be trusted")
+            return false
+        }
+        guard let replacement = textConverter.typedTextReplacement(for: typed, mode: mode) else {
+            NSLog("[LangSwitcher] typed: nothing to convert in '\(typed)'")
+            return false
+        }
+        if let textBeforeCaret = textBeforeCaret,
+           !TypingBuffer.matches(
+               textBeforeCaret: textBeforeCaret,
+               buffer: typed,
+               deleteCount: replacement.plan.deleteCount,
+               requireLineStart: mode == .greedyLine
+           ) {
+            NSLog("[LangSwitcher] typed: buffer '\(typed)' does not match the text before the caret, falling back")
+            return false
+        }
+        
+        NSLog("[LangSwitcher] typed: '\(replacement.input)' → '\(replacement.output)'")
+        accessibilityService.replaceBeforeCaret(replacement.plan)
+        typingMonitor.didReplace(replacement.plan)
+        let logMode = mode == .greedyLine ? "greedyLine" : "lastWord"
+        finishConversion(input: replacement.input, output: replacement.output,
+                         targetLayoutID: replacement.targetLayoutID, mode: logMode)
+        return true
+    }
+    
     /// When no text is selected, use the configured smart conversion mode
-    private func performSmartConversion() {
+    private func performSmartConversion(kind: TargetAppKind) {
         let mode = settingsManager.smartConversionMode
         NSLog("[LangSwitcher] performSmartConversion() mode=\(mode.displayName)")
         
+        let result: AccessibilityService.SmartSelectionResult
         switch mode {
         case .disabled:
             NSLog("[LangSwitcher] Smart conversion is disabled")
             return
             
         case .lastWord:
-            performLastWordConversion()
+            result = performLastWordConversion()
             
         case .greedyLine:
-            performGreedyLineConversion()
+            result = performGreedyLineConversion()
+        }
+        
+        // In the VS Code integrated terminal ⌘⇧← selects nothing: use the typed text instead.
+        if result == .nothingCopied && kind == .codeEditor {
+            NSLog("[LangSwitcher] Nothing selectable before the caret in a code editor, trying typed text")
+            performTypedTextConversion(verifyAgainst: nil)
         }
     }
     
     /// Last Word mode: select one word left, convert if it looks wrong
-    private func performLastWordConversion() {
+    private func performLastWordConversion() -> AccessibilityService.SmartSelectionResult {
         var capturedInput: String?
         var capturedOutput: String?
         var capturedTargetLayout: String?
-        let success = accessibilityService.selectAndReplaceLastWord { [weak self] (text: String) -> String? in
-            guard let self = self else { return nil }
-            NSLog("[LangSwitcher] lastWord got: '\(text)'")
-            
-            if self.textConverter.looksLikeWrongLayout(text) {
-                capturedInput = text
-                if let info = self.textConverter.convertSelectedTextWithInfo(text) {
-                    capturedOutput = info.text
-                    capturedTargetLayout = info.targetLayoutID
-                    return info.text
+        let result = accessibilityService.selectAndReplaceLastWord(
+            locateWord: { [weak self] (line: String) -> String? in
+                self?.textConverter.lastWordTail(in: line)
+            },
+            convert: { [weak self] (text: String) -> String? in
+                guard let self = self else { return nil }
+                NSLog("[LangSwitcher] lastWord got: '\(text)'")
+
+                if self.textConverter.looksLikeWrongLayout(text) {
+                    capturedInput = text
+                    if let info = self.textConverter.convertSelectedTextWithInfo(text) {
+                        capturedOutput = info.text
+                        capturedTargetLayout = info.targetLayoutID
+                        return info.text
+                    }
                 }
+                return nil
             }
-            return nil
-        }
+        )
         
-        if success {
-            settingsManager.incrementConversionCount()
-            logConversion(input: capturedInput, output: capturedOutput, mode: "lastWord")
-            switchLayoutIfNeeded(targetLayoutID: capturedTargetLayout, conversionOccurred: true)
-            playFeedback()
-            showConversionNotification(input: capturedInput, output: capturedOutput)
+        if result == .converted {
+            typingMonitor.reset()
+            finishConversion(input: capturedInput, output: capturedOutput, targetLayoutID: capturedTargetLayout, mode: "lastWord")
         }
+        return result
     }
     
     /// Greedy Line mode: select to line start, find boundary, convert wrong-layout tail
-    private func performGreedyLineConversion() {
+    private func performGreedyLineConversion() -> AccessibilityService.SmartSelectionResult {
         var capturedInput: String?
         var capturedOutput: String?
         var capturedTargetLayout: String?
-        let success = accessibilityService.selectLineAndReplace { [weak self] (lineText: String) -> String? in
+        let result = accessibilityService.selectLineAndReplace { [weak self] (lineText: String) -> String? in
             guard let self = self else { return nil }
             NSLog("[LangSwitcher] greedyLine got line: '\(lineText)' (len=\(lineText.count))")
             
@@ -185,13 +293,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return result?.text
         }
         
-        if success {
-            settingsManager.incrementConversionCount()
-            logConversion(input: capturedInput, output: capturedOutput, mode: "greedyLine")
-            switchLayoutIfNeeded(targetLayoutID: capturedTargetLayout, conversionOccurred: true)
-            playFeedback()
-            showConversionNotification(input: capturedInput, output: capturedOutput)
+        if result == .converted {
+            typingMonitor.reset()
+            finishConversion(input: capturedInput, output: capturedOutput, targetLayoutID: capturedTargetLayout, mode: "greedyLine")
         }
+        return result
+    }
+    
+    /// Common bookkeeping after any successful conversion.
+    private func finishConversion(input: String?, output: String?, targetLayoutID: String?, mode: String) {
+        settingsManager.incrementConversionCount()
+        logConversion(input: input, output: output, mode: mode)
+        switchLayoutIfNeeded(targetLayoutID: targetLayoutID, conversionOccurred: true)
+        playFeedback()
+        showConversionNotification(input: input, output: output)
     }
     
     // MARK: - Conversion Logging

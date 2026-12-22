@@ -41,6 +41,9 @@ xcodebuild test \
 - `TextConverter.findWrongLayoutBoundary()` — greedy line boundary detection
 - `TextConverter.convertLineGreedy()` — greedy conversion of wrong-layout tails
 - `TextConverter.convertSelectedText()` — full conversion pipeline
+- `TextConverter.typedTextReplacement()` — conversion plan for recently typed text (no selection)
+- `TypingBuffer` — key classification, buffer updates, verification against the text before the caret
+- `ReplacementPlan.make()` and `TargetApp.kind()` — Backspace/insert plan and terminal / code editor detection
 - Tokenization edge cases (punctuation, mixed scripts, empty strings)
 
 ### Important Notes

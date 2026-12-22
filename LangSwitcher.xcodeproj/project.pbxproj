@@ -17,6 +17,8 @@
 		E10000010000000000000008 /* TextConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000008 /* TextConverter.swift */; };
 		E10000010000000000000009 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000009 /* HotkeyManager.swift */; };
 		E10000010000000000000010 /* AccessibilityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000010 /* AccessibilityService.swift */; };
+		E10000010000000000000022 /* TypingBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000022 /* TypingBuffer.swift */; };
+		E10000010000000000000023 /* TypingMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000023 /* TypingMonitor.swift */; };
 		E10000010000000000000011 /* SettingsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000011 /* SettingsManager.swift */; };
 		E10000010000000000000012 /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000012 /* KeyboardLayout.swift */; };
 		E10000010000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000013 /* Assets.xcassets */; };
@@ -30,6 +32,8 @@
 		E10000010000000000000021 /* Strings_ru.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000021 /* Strings_ru.swift */; };
 		E10000010000000000000101 /* LayoutMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000101 /* LayoutMapperTests.swift */; };
 		E10000010000000000000102 /* TextConverterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000102 /* TextConverterTests.swift */; };
+		E10000010000000000000103 /* AccessibilityServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000103 /* AccessibilityServiceTests.swift */; };
+		E10000010000000000000104 /* TypingBufferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000020000000000000104 /* TypingBufferTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -53,6 +57,8 @@
 		E10000020000000000000008 /* TextConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextConverter.swift; sourceTree = "<group>"; };
 		E10000020000000000000009 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyManager.swift; sourceTree = "<group>"; };
 		E10000020000000000000010 /* AccessibilityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityService.swift; sourceTree = "<group>"; };
+		E10000020000000000000022 /* TypingBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingBuffer.swift; sourceTree = "<group>"; };
+		E10000020000000000000023 /* TypingMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingMonitor.swift; sourceTree = "<group>"; };
 		E10000020000000000000011 /* SettingsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsManager.swift; sourceTree = "<group>"; };
 		E10000020000000000000012 /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayout.swift; sourceTree = "<group>"; };
 		E10000020000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -66,6 +72,8 @@
 		E10000020000000000000021 /* Strings_ru.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Strings_ru.swift; sourceTree = "<group>"; };
 		E10000020000000000000101 /* LayoutMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutMapperTests.swift; sourceTree = "<group>"; };
 		E10000020000000000000102 /* TextConverterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextConverterTests.swift; sourceTree = "<group>"; };
+		E10000020000000000000103 /* AccessibilityServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityServiceTests.swift; sourceTree = "<group>"; };
+		E10000020000000000000104 /* TypingBufferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingBufferTests.swift; sourceTree = "<group>"; };
 		E10000030000000000000001 /* LangSwitcher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LangSwitcher.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E10000030000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E10000030000000000000003 /* LangSwitcher.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LangSwitcher.entitlements; sourceTree = "<group>"; };
@@ -152,6 +160,8 @@
 				E10000020000000000000008 /* TextConverter.swift */,
 				E10000020000000000000009 /* HotkeyManager.swift */,
 				E10000020000000000000010 /* AccessibilityService.swift */,
+				E10000020000000000000022 /* TypingBuffer.swift */,
+				E10000020000000000000023 /* TypingMonitor.swift */,
 				E10000020000000000000011 /* SettingsManager.swift */,
 				E10000020000000000000017 /* ConversionLogStore.swift */,
 			);
@@ -199,6 +209,8 @@
 			children = (
 				E10000020000000000000101 /* LayoutMapperTests.swift */,
 				E10000020000000000000102 /* TextConverterTests.swift */,
+				E10000020000000000000103 /* AccessibilityServiceTests.swift */,
+				E10000020000000000000104 /* TypingBufferTests.swift */,
 			);
 			path = LangSwitcherTests;
 			sourceTree = "<group>";
@@ -312,6 +324,8 @@
 				E10000010000000000000008 /* TextConverter.swift in Sources */,
 				E10000010000000000000009 /* HotkeyManager.swift in Sources */,
 				E10000010000000000000010 /* AccessibilityService.swift in Sources */,
+				E10000010000000000000022 /* TypingBuffer.swift in Sources */,
+				E10000010000000000000023 /* TypingMonitor.swift in Sources */,
 				E10000010000000000000011 /* SettingsManager.swift in Sources */,
 				E10000010000000000000012 /* KeyboardLayout.swift in Sources */,
 				E10000010000000000000014 /* HotkeyRecorderView.swift in Sources */,
@@ -331,6 +345,8 @@
 			files = (
 				E10000010000000000000101 /* LayoutMapperTests.swift in Sources */,
 				E10000010000000000000102 /* TextConverterTests.swift in Sources */,
+				E10000010000000000000103 /* AccessibilityServiceTests.swift in Sources */,
+				E10000010000000000000104 /* TypingBufferTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

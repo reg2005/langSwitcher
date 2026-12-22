@@ -311,4 +311,133 @@ final class TextConverterTests: XCTestCase {
         XCTAssertEqual(boundary?.keep, "")
         XCTAssertEqual(boundary?.convert, "ghbdtn rfr ltkf 123")
     }
+    
+    // MARK: - lastWordTail (last-word selection)
+    
+    func testLastWordTail_SimpleWord() {
+        XCTAssertEqual(converter.lastWordTail(in: "ghbdtn"), "ghbdtn")
+    }
+    
+    func testLastWordTail_TakesOnlyLastWord() {
+        XCTAssertEqual(converter.lastWordTail(in: "hello ghbdtn"), "ghbdtn")
+    }
+    
+    func testLastWordTail_KeepsTrailingSpace() {
+        XCTAssertEqual(converter.lastWordTail(in: "hello ghbdtn "), "ghbdtn ")
+    }
+    
+    func testLastWordTail_CommaInsideWordIsNotBoundary() {
+        // "gj,tlf" = "победа": the comma is the Russian "б" key
+        XCTAssertEqual(converter.lastWordTail(in: "hello gj,tlf"), "gj,tlf")
+        XCTAssertEqual(converter.convertSelectedText("gj,tlf"), "победа")
+    }
+    
+    func testLastWordTail_LeadingDotIsNotBoundary() {
+        // ".hbq" = "юрий": the dot is the Russian "ю" key
+        XCTAssertEqual(converter.lastWordTail(in: "hello .hbq"), ".hbq")
+    }
+    
+    func testLastWordTail_LeadingBracketIsNotBoundary() {
+        // "[jhjij" = "хорошо"
+        XCTAssertEqual(converter.lastWordTail(in: "a [jhjij"), "[jhjij")
+        XCTAssertEqual(converter.convertSelectedText("[jhjij"), "хорошо")
+    }
+    
+    func testLastWordTail_TrailingLetterKeyPunctuationIsPartOfWord() {
+        // "ghbdtn," → trailing "," is the "б" key
+        XCTAssertEqual(converter.lastWordTail(in: "hello ghbdtn,"), "ghbdtn,")
+    }
+    
+    func testLastWordTail_MultipleLetterKeyPunctuation() {
+        // "k.,jdm" = "любовь"
+        XCTAssertEqual(converter.lastWordTail(in: "x k.,jdm"), "k.,jdm")
+        XCTAssertEqual(converter.convertSelectedText("k.,jdm"), "любовь")
+    }
+    
+    func testLastWordTail_OrdinaryTrailingPunctuationIsKept() {
+        // "?" is a plain punctuation mark (not a letter in Russian): word is still found
+        XCTAssertEqual(converter.lastWordTail(in: "hello ghbdtn?"), "ghbdtn?")
+        XCTAssertEqual(converter.lastWordTail(in: "hello (ghbdtn)"), "ghbdtn)")
+    }
+    
+    func testLastWordTail_OrdinaryPunctuationStopsWord() {
+        // "(" is not a letter key — it ends the word on the left
+        XCTAssertEqual(converter.lastWordTail(in: "(ghbdtn"), "ghbdtn")
+        // "-" and "/" are not letter keys either
+        XCTAssertEqual(converter.lastWordTail(in: "foo-ghbdtn"), "ghbdtn")
+    }
+    
+    func testLastWordTail_Cyrillic() {
+        XCTAssertEqual(converter.lastWordTail(in: "привет руддщ"), "руддщ")
+        XCTAssertEqual(converter.lastWordTail(in: "привет руддщ "), "руддщ ")
+    }
+    
+    func testLastWordTail_CyrillicQuotesAreNotLetterKeys() {
+        // In the Russian layout `"` is Shift+2 (not a letter in English) → plain punctuation
+        XCTAssertEqual(converter.lastWordTail(in: "привет \"руддщ\""), "руддщ\"")
+    }
+    
+    func testLastWordTail_NoWord() {
+        XCTAssertNil(converter.lastWordTail(in: ""))
+        XCTAssertNil(converter.lastWordTail(in: "   "))
+        XCTAssertNil(converter.lastWordTail(in: "123"))
+        XCTAssertNil(converter.lastWordTail(in: "..."))
+    }
+    
+    func testLastWordTail_StrayPunctuationRunIsSkipped() {
+        // A run without any letter ("." here) must not hide the real word before it
+        XCTAssertEqual(converter.lastWordTail(in: "ghbdtn)."), "ghbdtn).")
+    }
+
+    // MARK: - typedTextReplacement
+
+    func testTypedLastWord_ConvertsOnlyTheLastWord() {
+        let r = converter.typedTextReplacement(for: "Привет ghbdtn", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 6, insertText: "привет"))
+        XCTAssertEqual(r?.input, "ghbdtn")
+        XCTAssertEqual(r?.output, "привет")
+    }
+
+    func testTypedLastWord_LetterKeyPunctuationIsPartOfTheWord() {
+        // "gj,tlf" = "победа": the comma is the "б" key.
+        let r = converter.typedTextReplacement(for: "gj,tlf", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 6, insertText: "победа"))
+    }
+
+    func testTypedLastWord_TrailingSpaceKept() {
+        let r = converter.typedTextReplacement(for: "ghbdtn ", mode: .lastWord)
+        XCTAssertEqual(r?.plan.deleteCount, 7)
+        XCTAssertEqual(r?.plan.insertText, "привет ")
+    }
+
+    func testTypedLastWord_NothingWithoutAWord() {
+        XCTAssertNil(converter.typedTextReplacement(for: "   ", mode: .lastWord))
+        XCTAssertNil(converter.typedTextReplacement(for: "", mode: .lastWord))
+        XCTAssertNil(converter.typedTextReplacement(for: "123 ...", mode: .lastWord))
+    }
+
+    func testTypedLastWord_TogglesLikeTheSelectionMode() {
+        // The hotkey is an explicit request: a correct Cyrillic word is switched too,
+        // exactly as the selection-based last-word mode does.
+        let r = converter.typedTextReplacement(for: "Привет мир", mode: .lastWord)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 3, insertText: "vbh"))
+    }
+
+    func testTypedGreedyLine_SameResultAsSelectionMode() {
+        for line in ["Привет ghbdtn rfr", "hello ghbdtn", "ghbdtn rfr ltkf lheu"] {
+            let expected = converter.convertLineGreedy(line)
+            let r = converter.typedTextReplacement(for: line, mode: .greedyLine)
+            XCTAssertNotNil(r, line)
+            XCTAssertEqual(String(line.dropLast(r?.plan.deleteCount ?? 0)) + (r?.plan.insertText ?? ""), expected, line)
+        }
+    }
+
+    func testTypedGreedyLine_WholeLine() {
+        let r = converter.typedTextReplacement(for: "ghbdtn rfr ltkf", mode: .greedyLine)
+        XCTAssertEqual(r?.plan, ReplacementPlan(deleteCount: 15, insertText: "привет как дела"))
+    }
+
+    func testTypedDisabledMode() {
+        XCTAssertNil(converter.typedTextReplacement(for: "ghbdtn", mode: .disabled))
+    }
 }
